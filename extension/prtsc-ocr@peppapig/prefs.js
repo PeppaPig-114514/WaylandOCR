@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Preferences for the "Extract text" button. Currently a single setting:
-// where the OCR program lives.
+// Preferences for the "Extract text" button: where the OCR program lives,
+// and which row of the screenshot toolbar the button sits in.
 //
 // Why it exists: the extension is only a UI — recognition is delegated to an
 // external program. ~/PrtScOCR/bin/ocr is this project's convention, and anyone
@@ -14,6 +14,7 @@
 // msgids can be extracted reliably and matched against the .po files.
 
 import Adw from 'gi://Adw';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
@@ -76,6 +77,19 @@ export default class PrtscOcrPreferences extends ExtensionPreferences {
 
         group.add(row);
         page.add(group);
+
+        const layoutGroup = new Adw.PreferencesGroup({
+            title: _('Button'),
+        });
+
+        const bottomRow = new Adw.SwitchRow({
+            title: _('Show in the bottom row'),
+            subtitle: _('A compact icon next to “Show Pointer”, instead of a fourth button next to Area / Screen / Window.'),
+        });
+        settings.bind('button-in-bottom-row', bottomRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+
+        layoutGroup.add(bottomRow);
+        page.add(layoutGroup);
         window.add(page);
     }
 }
