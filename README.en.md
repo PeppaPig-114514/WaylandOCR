@@ -166,6 +166,13 @@ gsettings set org.gnome.shell.extensions.prtsc-ocr ocr-command '/your/path/ocr'
 gsettings reset org.gnome.shell.extensions.prtsc-ocr ocr-command   # restore the default
 ```
 
+**The button can also live in the bottom row** (a compact icon next to "Show Pointer"), if you'd
+rather keep the top row exactly as GNOME ships it. Toggle it in the preferences, or:
+
+```bash
+gsettings set org.gnome.shell.extensions.prtsc-ocr button-in-bottom-row true
+```
+
 When left empty, it picks the first one that exists out of `~/PrtScOCR/bin/ocr` and
 `~/WaylandOCR/bin/ocr` (to cover the case where the repository name and the install directory
 name differ).
@@ -662,18 +669,17 @@ gdbus call --session --dest org.freedesktop.impl.portal.PermissionStore \
 * The first view is a **frozen frame** (capture first, then select), not live preview like Win11 —
   that's an inherent limitation of the portal approach, traded for not needing a GNOME extension
   and not depending on internal shell APIs.
-* **Putting a fourth button in the top row may trigger a Shell layout bug**: after suspend or
-  screen blank, that row gets stretched to the full screen width. This was [confirmed on a real
-  machine by the author of
-  #10254](https://github.com/oreocapybara/gnome-native-screenshot-ui-ocr-extended) —
-  `_typeButtonContainer` is a homogeneous container, and once the children go from 3 to 4, a
-  relayout triggered by suspend/blank expands the container and all children to the same full
-  width. **We couldn't reproduce it on this machine** (it needs a real suspend to trigger), but
-  since they went out of their way to change the default layout for it, it's credible enough. If
-  you do hit it: **close the screenshot UI and open it again** and it recovers. #10254's
-  workaround is to put the button in the bottom row instead (icon mode, next to "Show Pointer") —
-  if you care more about stability than about sitting next to Area/Screen/Window, you can do the
-  same (what you'd change is the mount position in `makeTypeButton` in `extension.js`).
+* **The full-width panel bug is fixed.** Earlier versions could leave the whole screenshot panel
+  stretched to the full screen width (also reported by the author of
+  [#10254](https://github.com/oreocapybara/gnome-native-screenshot-ui-ocr-extended), who moved
+  their button to the bottom row because of it). Cause: `_panel` never sets `x_expand`, so Clutter
+  derives it from its children, and the Area/Screen/Window buttons are `x_expand: true`. The
+  derived value is only recomputed when the tree changes (a button added or removed, the
+  extension re-enabled…); once it flips to true, the panel is filled to the monitor width and
+  stays that way until the shell restarts, even with the extension disabled. The extension now
+  sets `_panel.x_expand = false` explicitly, which stops the propagation and repairs a panel that
+  is already stretched. If you prefer the top row untouched anyway, turn on **Show in the bottom
+  row** in the preferences (`button-in-bottom-row`).
 
 ## 9. Directory structure
 
