@@ -62,3 +62,12 @@ msgstr "留空则自动在下面这些位置里找："
 
 msgid "OCR program path"
 msgstr "OCR 程序路径"
+
+msgid "Button"
+msgstr "按钮"
+
+msgid "Show in the bottom row"
+msgstr "放在下面一行"
+
+msgid "A compact icon next to “Show Pointer”, instead of a fourth button next to Area / Screen / Window."
+msgstr "以小图标的形式放在「显示指针」旁边，而不是作为「选区/屏幕/窗口」旁的第四个按钮。"

@@ -152,6 +152,13 @@ gsettings set org.gnome.shell.extensions.prtsc-ocr ocr-command '/你的/路径/o
 gsettings reset org.gnome.shell.extensions.prtsc-ocr ocr-command   # 恢复默认
 ```
 
+**按钮也可以放到下面一行**（「显示指针」旁边的小图标），适合想让顶行保持原样的人。
+在首选项里开关，或者：
+
+```bash
+gsettings set org.gnome.shell.extensions.prtsc-ocr button-in-bottom-row true
+```
+
 留空时会自动在 `~/PrtScOCR/bin/ocr` 和 `~/WaylandOCR/bin/ocr` 里挑第一个存在的
 （照顾到仓库名和安装目录名不一致的情况）。
 
@@ -585,14 +592,14 @@ gdbus call --session --dest org.freedesktop.impl.portal.PermissionStore \
   全角标点被折半角、代码标点间距。默认用 `small` 就是为了避开这些。
 * 首屏是**冻结帧**（先截图再框选），不是 Win11 那种实时预览——这是 portal 方案的
   固有限制，换来的是不用装 GNOME 扩展、不依赖 shell 内部 API。
-* **顶行放第四个按钮，可能触发 Shell 的布局 bug**：挂起或熄屏之后，那一行会被拉伸到
-  满屏宽。这是 [#10254 的作者实测确认](https://github.com/oreocapybara/gnome-native-screenshot-ui-ocr-extended)
-  的——`_typeButtonContainer` 是 homogeneous 容器，孩子从 3 个变成 4 个之后，
-  suspend/blank 触发的重排会把容器和所有孩子都按同一个宽度铺满。
-  **本机没有复现**（要真挂起才能触发），但既然人家为此专门改了默认布局，可信度不低。
-  真遇到了：**关掉截图界面重开一次**就恢复。#10254 的规避办法是把按钮放到下面一行
-  （图标模式，挨着「显示指针」）——如果你更在意稳定性而不是"和选区/屏幕/窗口并排"，
-  可以照做（要改的是 `extension.js` 里 `makeTypeButton` 的挂载位置）。
+* **截图面板被拉到满屏宽的 bug 已修复。** 旧版本可能让整个截图面板被拉伸到满屏宽
+  （[#10254](https://github.com/oreocapybara/gnome-native-screenshot-ui-ocr-extended) 的作者
+  也遇到过，并因此把按钮挪到了下面一行）。原因：`_panel` 从没设置过 `x_expand`，Clutter
+  会从孩子身上推导它，而「选区/屏幕/窗口」三个按钮都是 `x_expand: true`。这个推导值只在
+  控件树变化时（加/删按钮、重新启用扩展……）才重新计算；一旦变成 true，面板就会被铺满整个
+  显示器宽度，而且会一直保持到 shell 重启，即使停用了扩展也一样。现在扩展会显式设置
+  `_panel.x_expand = false`，阻断这种传递，已经被拉宽的面板也会立刻恢复。如果你还是想让
+  顶行保持原样，可以在首选项里打开**「放在下面一行」**（`button-in-bottom-row`）。
 
 ## 9. 目录结构
 

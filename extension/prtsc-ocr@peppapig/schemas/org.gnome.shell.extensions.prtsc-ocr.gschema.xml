@@ -30,6 +30,15 @@
       </description>
     </key>
 
+    <key name="button-in-bottom-row" type="b">
+      <default>false</default>
+      <summary>Show the button in the bottom row</summary>
+      <description>
+        When enabled, “Extract text” is a compact icon button in the bottom row, next to
+        “Show Pointer”, instead of a fourth button next to Area / Screen / Window.
+      </description>
+    </key>
+
   </schema>
 
 </schemalist>

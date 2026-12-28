@@ -74,7 +74,7 @@ import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import {ScreenshotUI} from 'resource:///org/gnome/shell/ui/screenshot.js';
+import {ScreenshotUI, Tooltip} from 'resource:///org/gnome/shell/ui/screenshot.js';
 
 // `communicate_utf8_async` 没有现成的 Promise 版本，直接 await 会报
 //   "At least 3 arguments required, but only 2 passed"
@@ -117,6 +117,9 @@ const HINT_SECONDS = 4;
 /** bin/ocr 的退出码约定。 */
 const OCR_EXIT_OK = 0;
 const OCR_EXIT_NO_TEXT = 2;
+
+/** GSettings key: put the button in the bottom row instead of next to Area/Screen/Window. */
+const BOTTOM_ROW_KEY = 'button-in-bottom-row';
 
 /** 宽或高小于这个像素数就算"没真框"，避免手抖点一下就拿几像素去识别。 */
 const MIN_SELECTION = 8;
@@ -189,6 +192,42 @@ function makeTypeButton(onClicked) {
     return button;
 }
 
+/**
+ * Compact variant for the bottom row, styled like the native "Show Pointer"
+ * button (St.Button + `screenshot-ui-show-pointer-button`, icon only).
+ *
+ * Optional layout (`button-in-bottom-row`) for people who prefer the top row
+ * to stay exactly as GNOME ships it.
+ *
+ * The label stays hidden while idle and only appears for the armed / busy /
+ * hint texts, so the feedback described above still reaches the user. A
+ * native tooltip carries "Extract text" on hover.
+ */
+function makeBottomRowButton(onClicked) {
+    const button = new St.Button({
+        style_class: 'screenshot-ui-show-pointer-button',
+        can_focus: true,
+        style: 'margin-right: 6px;',
+    });
+
+    const box = new St.BoxLayout({style: 'spacing: 6px;'});
+    button.set_child(box);
+
+    box.add_child(new St.Icon({icon_name: ICON_NAME}));
+
+    const label = new St.Label({
+        text: _(LABEL_IDLE),
+        y_align: Clutter.ActorAlign.CENTER,
+        visible: false,
+    });
+    box.add_child(label);
+    button._prtscLabel = label;
+    button._prtscCompact = true;
+
+    button.connect('clicked', onClicked);
+    return button;
+}
+
 export default class PrtscOcrExtension extends Extension {
     enable() {
         this._busy = false;
@@ -219,6 +258,10 @@ export default class PrtscOcrExtension extends Extension {
             logError(e, 'prtsc-ocr: settings schema unavailable, using the default OCR path');
             this._settings = null;
         }
+
+        // Moving the button between rows takes effect immediately.
+        this._positionChangedId = this._settings?.connect(
+            `changed::${BOTTOM_ROW_KEY}`, () => this._rebuildButton()) ?? 0;
 
         // 包装 open()：每次 UI 打开都确保按钮在、并把状态复位。
         // 不能只包装 _init——Main.screenshotUI 这个单例在 shell 启动时就 new 好了
@@ -281,6 +324,11 @@ export default class PrtscOcrExtension extends Extension {
             }
         }
 
+        if (this._positionChangedId) {
+            this._settings?.disconnect(this._positionChangedId);
+            this._positionChangedId = 0;
+        }
+
         this._armed = false;
         this._busy = false;
         this._savedRect = null;
@@ -316,22 +364,99 @@ export default class PrtscOcrExtension extends Extension {
         }
     }
 
-    /** 给某个 ScreenshotUI 实例挂上按钮；重复调用是安全的。 */
-    _ensureButton(ui) {
-        if (!ui || ui[BUTTON_PROP])
+    /** Whether the button belongs in the bottom row (preference; top row if unreadable). */
+    _wantsBottomRow() {
+        try {
+            if (this._settings?.settings_schema.has_key(BOTTOM_ROW_KEY))
+                return this._settings.get_boolean(BOTTOM_ROW_KEY);
+        } catch (e) {
+            logError(e, 'prtsc-ocr: failed to read the button position, using the top row');
+        }
+        return false;
+    }
+
+    /** The position preference changed: move the button now (or on the next open, if busy). */
+    _rebuildButton() {
+        try {
+            this._ensureButton(Main.screenshotUI);
+        } catch (e) {
+            logError(e, 'prtsc-ocr: failed to move the button');
+        }
+    }
+
+    /** Take the button off the UI, cancelling a pending "drag to select" first. */
+    _removeButton(ui) {
+        const button = ui[BUTTON_PROP];
+        if (!button)
             return;
 
-        const container = ui._typeButtonContainer;
+        if (this._armed) {
+            this._armed = false;
+            this._restoreNativeSelection(ui);
+            this._setSelectionVisible(ui, true);
+        }
+        if (this._hintId) {
+            GLib.source_remove(this._hintId);
+            this._hintId = 0;
+        }
+
+        delete ui[BUTTON_PROP];
+        button.destroy();
+    }
+
+    /**
+     * 给某个 ScreenshotUI 实例挂上按钮；重复调用是安全的。
+     * If the button sits in the other row than the preference asks for, it is
+     * moved, except while a recognition is running (the next open moves it).
+     */
+    _ensureButton(ui) {
+        if (!ui)
+            return;
+
+        // Keep the panel centred. `_panel` never sets x_expand, so Clutter derives
+        // it from its children, and the Area/Screen/Window buttons are
+        // x_expand: true. The derived value is only recomputed when the tree
+        // changes (adding or removing a button, re-adding after a disable…); once
+        // it flips to true, the panel's BinLayout parent fills it to the full
+        // monitor width and it stays that way until the shell restarts.
+        // Setting it explicitly stops the propagation and also repairs a panel
+        // that is already stretched. It is left in place on disable: there is no
+        // API to go back to "unset", and false is what the panel shows natively.
+        if (ui._panel && !ui._panel.x_expand)
+            ui._panel.x_expand = false;
+
+        const existing = ui[BUTTON_PROP];
+        if (existing) {
+            if (Boolean(existing._prtscCompact) === this._wantsBottomRow() || this._busy)
+                return;
+            this._removeButton(ui);
+        }
+
+        const bottomRow = this._wantsBottomRow();
+        const containerName = bottomRow ? '_showPointerButtonContainer' : '_typeButtonContainer';
+        const container = ui[containerName];
         if (!container) {
-            logInfo('_typeButtonContainer not found, skipping (GNOME internals may have changed)');
+            logInfo(`${containerName} not found, skipping (GNOME internals may have changed)`);
             return;
         }
 
-        const button = makeTypeButton(() => {
-            this._onButtonClicked(ui, button);
-        });
+        const onClicked = () => this._onButtonClicked(ui, button);
+        const button = bottomRow ? makeBottomRowButton(onClicked) : makeTypeButton(onClicked);
 
-        container.add_child(button);
+        if (bottomRow) {
+            // In front of "Show Pointer": both sit at the right end of the bottom row
+            container.insert_child_at_index(button, 0);
+
+            const tooltip = new Tooltip(button, {
+                text: _(LABEL_IDLE),
+                style_class: 'screenshot-ui-tooltip',
+                visible: false,
+            });
+            ui.add_child(tooltip);
+            button.connect('destroy', () => tooltip.destroy());
+        } else {
+            container.add_child(button);
+        }
         ui[BUTTON_PROP] = button;
 
         this._hookAreaSelector(ui);
@@ -623,8 +748,13 @@ export default class PrtscOcrExtension extends Extension {
 
     _setLabel(button, text) {
         const label = button?._prtscLabel;
-        if (label && label.text !== text)
+        if (!label)
+            return;
+        if (label.text !== text)
             label.text = text;
+        // The compact button is icon-only while idle (its tooltip says "Extract text")
+        if (button._prtscCompact)
+            label.visible = text !== _(LABEL_IDLE);
     }
 
     /** 在按钮上显示一条临时提示（UI 打开时通知弹不出来，只能写这里）。 */
